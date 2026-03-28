@@ -1,0 +1,130 @@
+services:
+  minio:
+    image: minio/minio
+    container_name: minio_server
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+
+  spark-master:
+    image: apache/spark:3.5.4-python3
+    container_name: spark-master
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    environment:
+      - SPARK_MODE=master
+    volumes:
+      - spark_data:/opt/spark/data
+      - spark_apps:/opt/spark/apps
+      - spark_logs:/opt/spark/logs
+      - spark_events:/tmp/spark-events
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+  spark-worker:
+    image: apache/spark:3.5.4-python3
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+    - spark-master
+    volumes:
+      - spark_data:/opt/spark/data
+      - spark_apps:/opt/spark/apps
+    
+  airflow:
+    image: apache/airflow:2.10.4-python3.11
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=${AIRFLOW__CORE__EXECUTOR}
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=${AIRFLOW__DATABASE__SQL_ALCHEMY_CONN}
+      - AIRFLOW__CORE__LOAD_EXAMPLES=${AIRFLOW__CORE__LOAD_EXAMPLES}
+      - _AIRFLOW_DB_MIGRATE=${_AIRFLOW_DB_MIGRATE}
+      - _AIRFLOW_WWW_USER_CREATE=${_AIRFLOW_WWW_USER_CREATE}
+      - _AIRFLOW_WWW_USER_USERNAME=${_AIRFLOW_WWW_USER_USERNAME}
+      - _AIRFLOW_WWW_USER_PASSWORD=${_AIRFLOW_WWW_USER_PASSWORD}
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - airflow_logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+      - airflow_data:/opt/airflow/data
+    depends_on:
+      - postgres
+    command: bash -c "airflow db migrate && airflow webserver & airflow scheduler"
+
+  postgres:
+    image: postgres:16
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+
+  prometheus:
+    image: prom/prometheus:v3-busybox
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.3
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GF_SECURITY_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+  
+  redis:
+    image: redis:7.4
+    volumes:
+      - redis_data:/data
+  superset:
+    image: apache/superset:latest-dev
+    container_name: superset
+    ports:
+      - "8088:8088"
+    environment:
+      - SUPERSET_SECRET_KEY=${SUPERSET_SECRET_KEY}
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - superset_home:/app/superset_home
+
+  trino:
+    image: trinodb/trino:439
+    container_name: trino
+    ports:
+      - "8082:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+
+
+volumes:
+  minio_data:
+  spark_data:
+  spark_apps:
+  spark_logs:
+  spark_events:
+  airflow_logs:
+  airflow_data:
+  pg_data:
+  prometheus_data:
+  grafana_data:
+  redis_data:
+  superset_home:
